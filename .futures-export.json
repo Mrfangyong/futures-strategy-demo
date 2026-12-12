@@ -1,0 +1,24 @@
+{
+  "format": 1,
+  "files": [
+    ".gitignore",
+    "README.md",
+    "app/futures-candles.tsx",
+    "app/futures-demo.css",
+    "app/futures-demo.tsx",
+    "docs/.nojekyll",
+    "docs/assets/index-BVy-UJvl.css",
+    "docs/assets/index-yz97vXSn.js",
+    "docs/index.html",
+    "futures-public/base.css",
+    "futures-public/index.html",
+    "futures-public/main.tsx",
+    "futures-public/vite.config.ts",
+    "lib/futures-chart.ts",
+    "lib/futures-demo.ts",
+    "package-lock.json",
+    "package.json",
+    "samples/futures/gold-akshare-daily.json",
+    "samples/futures/gold-akshare-minutes.json"
+  ]
+}
