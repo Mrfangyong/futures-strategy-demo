@@ -1,0 +1,40 @@
+import {useEffect,useState} from 'react';
+import {createHistorySnapshot,getHistorySnapshot,historySummary,listHistorySnapshots,parseHistoryCsv,registerHistorySnapshot} from '../lib/futures-data';
+import type {HistorySnapshot,HistorySummary} from '../lib/futures-data';
+import type {DemoSymbol} from '../lib/futures-demo';
+
+export async function loadLocalHistory(id:string){
+  const existing=getHistorySnapshot(id);if(existing)return existing;
+  const response=await fetch(`/api/local/futures-data/snapshots/${id}`),data=await response.json();if(!response.ok)throw Error(data.error);return registerHistorySnapshot(data);
+}
+export function FuturesDataCenter({standalone,busy,onSelect}:{standalone:boolean;busy:boolean;onSelect:(snapshot:HistorySnapshot)=>void}){
+  const [snapshots,setSnapshots]=useState<HistorySummary[]>(()=>listHistorySnapshots()),[catalog,setCatalog]=useState<{symbol:string;exchange:string;interval:string;count:number;start:string;end:string}[]>([]),[loading,setLoading]=useState(false),[message,setMessage]=useState('可只读载入本机 vn.py 历史数据，也可导入 AKShare / 券商导出的 CSV。');
+  const [symbol,setSymbol]=useState<DemoSymbol>('RB'),[contract,setContract]=useState('RB2705'),[period,setPeriod]=useState(1),[timestamp,setTimestamp]=useState<'open'|'close'>('open'),[timezone,setTimezone]=useState('Asia/Shanghai'),[start,setStart]=useState(''),[end,setEnd]=useState('');
+  const refresh=async()=>{if(standalone)return;const res=await fetch('/api/local/futures-data/snapshots'),data=await res.json();if(!res.ok)throw Error(data.error);setSnapshots(data.snapshots);};
+  useEffect(()=>{if(!standalone)void refresh().catch(e=>setMessage(e.message));},[standalone]);
+  const perform=async(task:()=>Promise<void>)=>{setLoading(true);try{await task();}catch(error){setMessage((error as Error).message);}finally{setLoading(false);}};
+  const accept=async(snapshot:HistorySnapshot)=>{await registerHistorySnapshot(snapshot);setSnapshots(previous=>[historySummary(snapshot),...previous.filter(s=>s.id!==snapshot.id)]);onSelect(snapshot);setMessage(`已载入 ${snapshot.contract}，${snapshot.rows.length.toLocaleString()} 根。来源库未修改；指纹 ${snapshot.id.slice(0,12)}。`);};
+  const importFile=async(file:File)=>perform(async()=>{
+    if(file.size>24000000)throw Error('文件超过 24 MB，请缩小日期范围');
+    const text=await file.text();let snapshot:HistorySnapshot;
+    if(file.name.toLowerCase().endsWith('.json')){snapshot=await registerHistorySnapshot(JSON.parse(text));if(!standalone){const res=await fetch('/api/local/futures-data/import',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({snapshot})});const saved=await res.json();if(!res.ok)throw Error(saved.error);snapshot=saved;}}
+    else{
+      const input={symbol,contract,period,timestamp,provider:`CSV / ${file.name.slice(0,100)}`,rows:parseHistoryCsv(text)};
+      if(standalone)snapshot=await createHistorySnapshot(input);
+      else{const res=await fetch('/api/local/futures-data/import',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(input)});const data=await res.json();if(!res.ok)throw Error(data.error);snapshot=data;}
+    }
+    await accept(snapshot);
+  });
+  const inspect=()=>perform(async()=>{const res=await fetch('/api/local/futures-data/catalog'),data=await res.json();if(!res.ok)throw Error(data.error);setCatalog(data.bars??[]);setMessage(data.available?'本机行情目录已只读查询；选择具体序列后载入。':data.note??'没有可用行情库');});
+  const selectNative=(item:typeof catalog[number])=>perform(async()=>{
+    const res=await fetch('/api/local/futures-data/vnpy',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({contract:item.symbol,exchange:item.exchange,interval:item.interval,timezone,start:start?`${start} 00:00:00`:undefined,end:end?`${end} 23:59:59`:undefined})});const data=await res.json();if(!res.ok)throw Error(data.error);await accept(data);
+  });
+  const exportSnapshot=(id:string)=>perform(async()=>{const snapshot=getHistorySnapshot(id)??await loadLocalHistory(id),url=URL.createObjectURL(new Blob([JSON.stringify(snapshot)],{type:'application/json'})),a=document.createElement('a');a.href=url;a.download=`futures-data-${snapshot.contract}-${snapshot.id.slice(0,12)}.json`;a.click();setTimeout(()=>URL.revokeObjectURL(url),0);setMessage('已导出带指纹的历史快照；回测记录复现须同时保留对应数据。');});
+  return <section className="fd-card fd-data-center"><div className="fd-card-heading"><div><h3>历史数据中心</h3><span className="fd-tag neutral">只读来源 · 快照留存</span></div><button className="fd-button subtle" disabled={standalone||loading||busy} onClick={inspect}>读取 vn.py 行情目录</button></div><div className="fd-live-fields">
+    <p className="fd-small">{standalone?'静态页面可导入 CSV / 快照，本次加载仅保留在内存；请导出数据以便下次复现。本机版会将快照保存在 SQLite。':'本机版按指纹保存独立快照；重复数据复用，原始 vn.py 数据库与冻结证据不覆盖。'}目前支持黄金、螺纹钢、原油的具体合约。没有联网采集或自动更新。</p>
+    <fieldset disabled={loading||busy}><div className="fd-data-grid"><label className="fd-field"><span>CSV 品种</span><select value={symbol} onChange={e=>{const s=e.target.value as DemoSymbol;setSymbol(s);setContract(s==='AU'?'AU2702':s==='RB'?'RB2705':'SC2701');}}><option value="RB">螺纹钢</option><option value="AU">黄金</option><option value="SC">原油</option></select></label><label className="fd-field"><span>CSV 具体合约</span><input value={contract} maxLength={10} onChange={e=>setContract(e.target.value)}/></label><label className="fd-field"><span>CSV 周期</span><select value={period} onChange={e=>setPeriod(Number(e.target.value))}>{[1,5,15,20,30,60,1440].map(p=><option key={p} value={p}>{p===1440?'日线':`${p} 分钟`}</option>)}</select></label><label className="fd-field"><span>CSV 时间戳口径</span><select value={timestamp} onChange={e=>setTimestamp(e.target.value as typeof timestamp)}><option value="open">K线开始时间</option><option value="close">K线结束时间</option></select></label></div><div className="fd-data-grid"><label className="fd-field"><span>vn.py 数据库存储时区</span><select value={timezone} onChange={e=>setTimezone(e.target.value)}><option value="Asia/Shanghai">北京时间 Asia/Shanghai</option><option value="UTC">UTC</option></select></label><label className="fd-field"><span>读取起始日期（可空）</span><input type="date" value={start} onChange={e=>setStart(e.target.value)}/></label><label className="fd-field"><span>读取结束日期（可空）</span><input type="date" value={end} onChange={e=>setEnd(e.target.value)}/></label><label className="fd-field"><span>导入 CSV / 快照 JSON</span><input type="file" accept=".csv,.json" onChange={e=>{const f=e.target.files?.[0];if(f)void importFile(f);e.target.value='';}}/></label></div></fieldset>
+    <p className="fd-small">CSV 必需：datetime, open, high, low, close；可选：volume, turnover, trading_day, settle, upper, lower。支持常见中文表头。时间为北京时间，交易日请使用数据源原值。vn.py 分钟线按起始时间转成收盘时间。</p>
+    {catalog.length>0&&<div className="fd-table-scroll"><table className="fd-table"><thead><tr><th>本机序列</th><th>数量 / 原始范围</th><th>操作</th></tr></thead><tbody>{catalog.map(item=><tr key={`${item.symbol}-${item.interval}`}><td>{item.symbol}.{item.exchange} · {item.interval}</td><td>{item.count.toLocaleString()} 根<small>{item.start} — {item.end}</small></td><td><button className="fd-link" disabled={loading||busy||!['1m','d'].includes(item.interval)} onClick={()=>selectNative(item)}>只读载入并用于回测</button></td></tr>)}</tbody></table></div>}
+    {snapshots.length>0&&<div className="fd-table-scroll"><table className="fd-table"><thead><tr><th>已保存历史快照</th><th>质量</th><th>操作</th></tr></thead><tbody>{snapshots.map(s=><tr key={s.id}><td>{s.contract} · {s.period===1440?'日线':`${s.period}分钟`} · {s.count.toLocaleString()} 根<small>{s.start} — {s.end}</small><small>SHA-256 {s.id.slice(0,16)}</small></td><td>去重 {s.quality.duplicates} / 零量 {s.quality.zeroVolume}<small>缺交易日 {s.quality.missingTradingDay} / 结算 {s.quality.settlements}</small></td><td><button className="fd-link" disabled={loading||busy} onClick={()=>perform(async()=>accept(getHistorySnapshot(s.id)??await loadLocalHistory(s.id)))}>用于回测</button><button className="fd-link" disabled={loading||busy} onClick={()=>exportSnapshot(s.id)}>导出数据</button></td></tr>)}</tbody></table></div>}
+    <p className="fd-feedback" role="status">{loading?'正在验证与载入历史数据…':message}</p></div></section>;
+}

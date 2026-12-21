@@ -41,7 +41,7 @@ export function multiFrameError(config:DemoConfig){
   const m=config.mtf;if(m===undefined)return '';
   if(!m||typeof m!=='object'||Array.isArray(m)||typeof m.enabled!=='boolean'||Object.keys(m).some(k=>!Object.hasOwn(DEFAULT_MULTI_FRAME,k)))return '三周期配置格式无效';
   if(!m.enabled)return '';
-  if(config.template!=='trend'||config.dataset!=='gold-akshare-minutes'||config.period!==1)return '三周期示例仅使用黄金 1 分钟冻结样本，策略类型须为趋势跟踪';
+  if(config.template!=='trend'||!['gold-akshare-minutes','local-history'].includes(config.dataset??'')||config.period!==1)return '三周期示例仅使用黄金 1 分钟冻结样本或本地 1 分钟快照，策略类型须为趋势跟踪';
   if(!['manual','trend'].includes(m.directionMode)||m.directionMode==='manual'&&config.direction==='both')return '三周期手动方向模式请先选择“只做多”或“只做空”';
   if(![m.trendFast,m.trendSlow,m.pullbackLength,m.entryFast,m.entrySlow].every(Number.isInteger)||m.trendFast<2||m.trendFast>=m.trendSlow||m.trendSlow>30||m.entryFast<2||m.entryFast>=m.entrySlow||m.entrySlow>120||m.pullbackLength<2||m.pullbackLength>30)return '请检查三周期均线：快线小于慢线，趋势慢线不超过 30，回调均线为 2—30';
   if(!Number.isFinite(m.pullbackPct)||m.pullbackPct<0||m.pullbackPct>5||typeof m.useVwap!=='boolean')return '回调容差须为 0—5%，分时均价过滤须为开关值';

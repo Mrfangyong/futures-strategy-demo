@@ -3,7 +3,7 @@ import {ChevronLeft,ChevronRight,Maximize2,Minus,Plus} from 'lucide-react';
 import {barLabel,periodLabel} from '../lib/futures-demo';
 import type {DemoBar,DemoTrade} from '../lib/futures-demo';
 import type {TradeFocus} from '../lib/futures-research';
-import {fitCandleRange,focusCandleRange,panCandleRange,zoomCandleRange} from '../lib/futures-chart';
+import {candleOverview,fitCandleRange,focusCandleRange,panCandleRange,zoomCandleRange} from '../lib/futures-chart';
 import type {CandleRange} from '../lib/futures-chart';
 
 const num=(value:number)=>value.toLocaleString('zh-CN',{minimumFractionDigits:2,maximumFractionDigits:2});
@@ -30,19 +30,20 @@ export default function FuturesCandles({bars,period,symbol,averages,trades=[],fo
     svg.addEventListener('wheel',wheel,{passive:false});return()=>svg.removeEventListener('wheel',wheel);
   },[bars.length]);
   const view=fitCandleRange(bars.length,range.start,range.count),visible=useMemo(()=>bars.slice(view.start,view.start+view.count),[bars,view.start,view.count]);
+  const overview=useMemo(()=>candleOverview(visible),[visible]);
   const values=visible.flatMap(bar=>[bar.high,bar.low]);
   const events=trades.flatMap(trade=>[{trade,kind:'entry' as const,index:trade.entryBar,price:trade.entry},{trade,kind:'exit' as const,index:trade.exitBar,price:trade.exit}]);
   const visibleEvents=showTrades?events.filter(e=>e.index>=view.start&&e.index<view.start+view.count):[];
   for(const event of visibleEvents)values.push(event.price);
   if(showMA&&averages)for(const value of averages.values.slice(view.start,view.start+view.count)){if(value.fast!==null)values.push(value.fast);if(value.slow!==null)values.push(value.slow);}
-  const min=Math.min(...values),max=Math.max(...values),span=Math.max(max-min,.1),low=min-span*.1,high=max+span*.1;
+  const min=values.reduce((n,v)=>Math.min(n,v),Infinity),max=values.reduce((n,v)=>Math.max(n,v),-Infinity),span=Math.max(max-min,.1),low=min-span*.1,high=max+span*.1;
   const left=PLOT_LEFT,width=PLOT_WIDTH,top=22,bottom=226,step=width/Math.max(view.count,1);
   const x=(index:number)=>left+(index+.5)*step,y=(value:number)=>top+(high-value)/Math.max(high-low,.1)*(bottom-top);
   const focused=Math.min(bars.length-1,Math.max(view.start,Math.min(view.start+view.count-1,hover??view.start+view.count-1))),bar=bars[focused];
   const prior=bars[focused-1]?.close??bar?.open??1,change=bar?bar.close-prior:0;
   const latest=bars.at(-1),latestVisible=view.start+view.count===bars.length;
   const latestColor=latest&&latest.close>=latest.open?'var(--fd-up)':'var(--fd-down)';
-  const volumeMax=Math.max(1,...visible.map(item=>item.volume??0)),hasVolume=visible.some(item=>(item.volume??0)>0);
+  const volumeMax=overview.reduce((n,item)=>Math.max(n,item.bar.volume??0),1),hasVolume=overview.some(item=>(item.bar.volume??0)>0);
   const zoom=(factor:number)=>{setRange(current=>zoomCandleRange(bars.length,current,factor));setHover(null);};
   const pan=(amount:number)=>{setRange(current=>panCandleRange(bars.length,current,amount));setHover(null);};
   const lines=showMA&&averages?[{name:`MA${averages.fast}`,values:averages.values.map(v=>v.fast),color:'var(--fd-chart-fast)',dashed:false},{name:`MA${averages.slow}`,values:averages.values.map(v=>v.slow),color:'var(--fd-chart-slow)',dashed:true}]:[];
@@ -73,7 +74,7 @@ export default function FuturesCandles({bars,period,symbol,averages,trades=[],fo
       <title>{`${symbol} ${periodLabel(period)}K线：${barLabel(visible[0])} 至 ${barLabel(visible.at(-1)!)}。青绿阳线，红色阴线。`}</title>
       {[0,1,2,3,4].map(i=>{const price=low+(high-low)*i/4;return <g key={i}><line x1={left} x2={left+width} y1={y(price)} y2={y(price)} stroke="var(--fd-line)" strokeOpacity=".65"/><text x={left+width+12} y={y(price)+4} fill="var(--fd-muted)" fontSize="11">{num(price)}</text></g>;})}
       {[0,.25,.5,.75,1].map(t=><line key={t} x1={left+width*t} x2={left+width*t} y1={top} y2={hasVolume?284:bottom} stroke="var(--fd-line)" strokeOpacity=".35"/>)}
-      {visible.map((candle,index)=>{const rising=candle.close>=candle.open,color=rising?'var(--fd-up)':'var(--fd-down)',bodyWidth=Math.max(.5,Math.min(13,step*.68)),bodyY=Math.min(y(candle.open),y(candle.close)),bodyHeight=Math.max(1,Math.abs(y(candle.open)-y(candle.close)));return <g key={candle.index} className={`fd-candle ${rising?'hollow':'solid'}`}><title>{`${barLabel(candle)} 开${candle.open} 高${candle.high} 低${candle.low} 收${candle.close}`}</title><line x1={x(index)} x2={x(index)} y1={y(candle.high)} y2={y(candle.low)} stroke={color} strokeWidth="1"/><rect x={x(index)-bodyWidth/2} y={bodyY} width={bodyWidth} height={bodyHeight} fill={color} stroke={color} strokeWidth="1"/>{hasVolume&&<rect x={x(index)-bodyWidth/2} y={282-(candle.volume??0)/volumeMax*36} width={bodyWidth} height={(candle.volume??0)/volumeMax*36} fill={color} fillOpacity=".35"/>}</g>;})}
+      {overview.map(({bar:candle,start,end})=>{const index=(start+end)/2,rising=candle.close>=candle.open,color=rising?'var(--fd-up)':'var(--fd-down)',bodyWidth=Math.max(.5,Math.min(13,step*(end-start+1)*.68)),bodyY=Math.min(y(candle.open),y(candle.close)),bodyHeight=Math.max(1,Math.abs(y(candle.open)-y(candle.close)));return <g key={candle.index} className={`fd-candle ${rising?'hollow':'solid'}`}><title>{`${barLabel(candle)} 开${candle.open} 高${candle.high} 低${candle.low} 收${candle.close}`}</title><line x1={x(index)} x2={x(index)} y1={y(candle.high)} y2={y(candle.low)} stroke={color} strokeWidth="1"/><rect x={x(index)-bodyWidth/2} y={bodyY} width={bodyWidth} height={bodyHeight} fill={color} stroke={color} strokeWidth="1"/>{hasVolume&&<rect x={x(index)-bodyWidth/2} y={282-(candle.volume??0)/volumeMax*36} width={bodyWidth} height={(candle.volume??0)/volumeMax*36} fill={color} fillOpacity=".35"/>}</g>;})}
       {lines.map(line=><path key={line.name} d={linePath(line.values)} stroke={line.color} strokeWidth="1.2" strokeDasharray={line.dashed?'5 4':undefined} fill="none"/>)}
       {visibleEvents.map(event=>{
         const entry=event.kind==='entry',label=entry?event.trade.side===1?'开多':'开空':event.trade.reason==='保护止损'?'止损':'平仓';
@@ -92,6 +93,6 @@ export default function FuturesCandles({bars,period,symbol,averages,trades=[],fo
       {latestVisible&&latest&&<g data-price="latest"><line x1={left} x2={left+width} y1={y(latest.close)} y2={y(latest.close)} stroke={latestColor} strokeDasharray="3 3"/><rect x={left+width} y={y(latest.close)-10} width="86" height="20" rx="2" fill={latestColor}/><text x={left+width+43} y={y(latest.close)+4} textAnchor="middle" fill="#071615" fontSize="11" fontWeight="600">{num(latest.close)}</text></g>}
     </svg>
     <div className="fd-kline-navigator"><button className="fd-kline-tool" aria-label="向前查看K线" disabled={view.start===0} onClick={()=>pan(-Math.max(1,Math.floor(view.count/3)))}><ChevronLeft size={14}/></button><input type="range" aria-label="K线可视区间起点" min="0" max={Math.max(0,bars.length-view.count)} step="1" value={view.start} disabled={view.count>=bars.length} onChange={event=>{setRange(fitCandleRange(bars.length,Number(event.target.value),view.count));setHover(null);}}/><button className="fd-kline-tool" aria-label="向后查看K线" disabled={view.start+view.count>=bars.length} onClick={()=>pan(Math.max(1,Math.floor(view.count/3)))}><ChevronRight size={14}/></button></div>
-    <div className="fd-kline-foot"><span>{barLabel(visible[0])} — {barLabel(visible.at(-1)!)} · 共 {bars.length} 根</span><span>滚轮缩放 · 拖动平移 · 悬停查看 OHLC</span></div>
+    <div className="fd-kline-foot"><span>{barLabel(visible[0])} — {barLabel(visible.at(-1)!)} · 共 {bars.length} 根</span><span>{overview.length<visible.length?'概览按 OHLC 聚合显示 · 原数据不变 · 放大查看逐根':'滚轮缩放 · 拖动平移 · 悬停查看 OHLC'}</span></div>
   </section>;
 }

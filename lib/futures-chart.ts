@@ -1,4 +1,11 @@
 export type CandleRange={start:number;count:number};
+import type {DemoBar} from './futures-demo';
+/** Display-only OHLC buckets keep a large overview bounded; strategy data stay untouched. */
+export function candleOverview(bars:DemoBar[],maximum=1200){
+  const width=Math.max(1,Math.ceil(bars.length/Math.max(1,Math.floor(maximum)))),buckets:{start:number;end:number;bar:DemoBar}[]=[];
+  for(let i=0;i<bars.length;i+=width){const group=bars.slice(i,i+width),first=group[0],last=group.at(-1)!;buckets.push({start:i,end:i+group.length-1,bar:{...last,open:first.open,high:group.reduce((n,b)=>Math.max(n,b.high),-Infinity),low:group.reduce((n,b)=>Math.min(n,b.low),Infinity),volume:group.every(b=>b.volume!==undefined)?group.reduce((n,b)=>n+b.volume!,0):undefined}});}
+  return buckets;
+}
 export function fitCandleRange(total:number,start:number,count:number):CandleRange{
   const length=Math.max(0,Math.floor(Number.isFinite(total)?total:0));
   if(!length)return {start:0,count:0};

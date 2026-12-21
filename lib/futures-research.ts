@@ -3,7 +3,7 @@ import {configError,demoBars,runDemoBacktest} from './futures-demo.ts';
 import type {DemoConfig,DemoResult} from './futures-demo';
 
 // Increment whenever the signal, execution or accounting model changes.
-export const BACKTEST_ENGINE_VERSION='demo-engine/2.0.0';
+export const BACKTEST_ENGINE_VERSION='demo-engine/3.0.0';
 export const RUN_STORAGE_KEY='futures-lab.backtests.v1';
 export const MAX_SAVED_RUNS=50,MAX_PARAMETER_COMBINATIONS=100;
 export type ParameterKey='fast'|'slow'|'stop'|'gridStep'|'entryFast'|'entrySlow'|'pullbackPct';
@@ -52,14 +52,14 @@ async function digest(value:unknown){
   const data=await globalThis.crypto.subtle.digest('SHA-256',new TextEncoder().encode(canonical(value)));
   return Array.from(new Uint8Array(data),b=>b.toString(16).padStart(2,'0')).join('');
 }
-const resultPayload=(r:DemoResult)=>({config:r.config,trades:r.trades,curve:r.curve,balance:r.balance,returnPct:r.returnPct,maxDrawdown:r.maxDrawdown,winRate:r.winRate,fees:r.fees,rejected:r.rejected,exposure:r.exposure});
+const resultPayload=(r:DemoResult)=>({config:r.config,trades:r.trades,curve:r.curve,balance:r.balance,returnPct:r.returnPct,maxDrawdown:r.maxDrawdown,winRate:r.winRate,fees:r.fees,rejected:r.rejected,exposure:r.exposure,blocked:r.blocked,openLots:r.openLots,settlements:r.settlements,daily:r.daily});
 export type SavedRun={
   schema:1;id:string;name:string;createdAt:string;engineVersion:string;config:DemoConfig;
   dataHash:string;resultHash:string;source:{contract:string;range:string;count:number;provider:string};
   summary:{balance:number;returnPct:number;maxDrawdown:number;winRate:number;fees:number;trades:number};
 };
 export async function createSavedRun(result:DemoResult,name:string):Promise<SavedRun>{
-  const [dataHash,resultHash]=await Promise.all([digest(result.bars),digest(resultPayload(result))]);
+  const [dataHash,resultHash]=await Promise.all([digest(demoBars(result.config)),digest(resultPayload(result))]);
   return {schema:1,id:crypto.randomUUID(),name:name.trim().slice(0,80)||`${result.source.contract} · ${result.label}`,createdAt:new Date().toISOString(),engineVersion:BACKTEST_ENGINE_VERSION,config:structuredClone(result.config),dataHash,resultHash,source:{contract:result.source.contract,range:result.source.range,count:result.bars.length,provider:result.source.provider},summary:{balance:result.balance,returnPct:result.returnPct,maxDrawdown:result.maxDrawdown,winRate:result.winRate,fees:result.fees,trades:result.trades.length}};
 }
 export function validateSavedRun(value:unknown):SavedRun{
@@ -70,13 +70,13 @@ export function validateSavedRun(value:unknown):SavedRun{
   const keys=Object.keys(configKeyConfigTemplate);
   if(Object.keys(r.config).some(k=>!keys.includes(k)))throw Error('回测记录包含未知参数');
   if(!['symbol','period','template','direction','capital','lots','fast','slow','atr','rsi','stop','marginLimit','fee','slippage','gridStep'].every(k=>Object.hasOwn(r.config,k)))throw Error('回测参数不完整');
-  if(!['AU','RB','SC'].includes(r.config.symbol)||typeof r.config.atr!=='boolean'||typeof r.config.rsi!=='boolean'||!['period','capital','lots','fast','slow','stop','marginLimit','fee','slippage','gridStep'].every(k=>Number.isFinite(r.config[k as 'period']))||configError(r.config))throw Error('回测参数无效');
+  if(!['AU','RB','SC'].includes(r.config.symbol)||typeof r.config.atr!=='boolean'||typeof r.config.rsi!=='boolean'||!['period','capital','lots','fast','slow','stop','marginLimit','fee','slippage','gridStep'].every(k=>Number.isFinite(r.config[k as 'period']))||configError(r.config,false))throw Error('回测参数无效');
   if(!/^[a-f0-9]{64}$/.test(r.dataHash)||!/^[a-f0-9]{64}$/.test(r.resultHash))throw Error('回测记录缺少有效指纹');
   if(!r.source||!['contract','range','provider'].every(k=>typeof r.source[k as 'contract']==='string'&&r.source[k as 'contract'].length<500)||!Number.isInteger(r.source.count)||r.source.count<1)throw Error('回测样本信息无效');
   if(!r.summary||!['balance','returnPct','maxDrawdown','winRate','fees','trades'].every(k=>Number.isFinite(r.summary[k as 'balance']))||!Number.isInteger(r.summary.trades)||r.summary.trades<0)throw Error('回测摘要无效');
   return JSON.parse(JSON.stringify(r)) as SavedRun;
 }
-const configKeyConfigTemplate={mtf:0,dataset:0,symbol:0,period:0,template:0,direction:0,capital:0,lots:0,fast:0,slow:0,atr:0,rsi:0,stop:0,marginLimit:0,fee:0,slippage:0,gridStep:0};
+const configKeyConfigTemplate={mtf:0,dataId:0,execution:0,dataset:0,symbol:0,period:0,template:0,direction:0,capital:0,lots:0,fast:0,slow:0,atr:0,rsi:0,stop:0,marginLimit:0,fee:0,slippage:0,gridStep:0};
 export function parseSavedRun(text:string):SavedRun{
   if(text.length>32000)throw Error('记录文件过大，每条最多 32 KB');
   return validateSavedRun(JSON.parse(text));

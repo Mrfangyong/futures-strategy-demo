@@ -8,6 +8,7 @@ const allowed=new Set([
   'futures-public/main.tsx','futures-public/base.css','futures-public/index.html',
   'app/futures-demo.tsx','app/futures-candles.tsx','app/futures-research.tsx','app/futures-live.tsx','app/futures-multiframe.tsx','app/futures-demo.css',
   'lib/futures-demo.ts','lib/futures-chart.ts','lib/futures-research.ts','lib/futures-multiframe.ts','lib/futures-execution.ts',
+  'app/futures-data.tsx','app/futures-backtest-settings.tsx','app/futures-replay.tsx','lib/futures-data.ts','lib/futures-matching.ts','lib/futures-replay.ts',
   'samples/futures/gold-akshare-daily.json','samples/futures/gold-akshare-minutes.json',
 ]);
 export default defineConfig({
