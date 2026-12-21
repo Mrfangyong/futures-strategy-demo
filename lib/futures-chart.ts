@@ -14,3 +14,8 @@ export function zoomCandleRange(total:number,range:CandleRange,factor:number,anc
 export function panCandleRange(total:number,range:CandleRange,bars:number):CandleRange{
   return fitCandleRange(total,range.start+(Number.isFinite(bars)?bars:0),range.count);
 }
+export function focusCandleRange(total:number,range:CandleRange,index:number):CandleRange{
+  const view=fitCandleRange(total,range.start,range.count);
+  if(!Number.isInteger(index)||index<0||index>=total)return view;
+  return index>=view.start&&index<view.start+view.count?view:fitCandleRange(total,index-Math.floor(view.count/2),view.count);
+}

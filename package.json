@@ -8,7 +8,7 @@
   },
   "scripts": {
     "dev": "vite --config futures-public/vite.config.ts",
-    "build": "vite build --config futures-public/vite.config.ts"
+    "build": "vite build --config futures-public/vite.config.ts && node -e \"require('node:fs').writeFileSync('docs/.nojekyll','')\""
   },
   "dependencies": {
     "react": "19.2.6",

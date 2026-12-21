@@ -1,10 +1,13 @@
 /** Local research demo: frozen historical or synthetic prices; no live trading connection. */
+// @ts-expect-error Node.js 24 native strip-types requires explicit TypeScript extensions.
+import {analyzeMultiFrame,multiFrameError} from './futures-multiframe.ts';
+import type {MultiFrameConfig,MultiFrameAnalysis} from './futures-multiframe';
 import goldSample from '../samples/futures/gold-akshare-daily.json' with {type:'json'};
 import goldMinutes from '../samples/futures/gold-akshare-minutes.json' with {type:'json'};
 export type DemoSymbol = 'RB' | 'AU' | 'SC';
 export type DemoDataset = 'synthetic' | 'gold-akshare' | 'gold-akshare-minutes';
 export type DemoConfig = {
-  dataset?: DemoDataset;
+  dataset?: DemoDataset; mtf?:MultiFrameConfig;
   symbol: DemoSymbol; period: number; template: 'trend' | 'grid'; direction: 'both' | 'long' | 'short';
   capital: number; lots: number; fast: number; slow: number; atr: boolean; rsi: boolean;
   stop: number; marginLimit: number; fee: number; slippage: number; gridStep: number;
@@ -18,10 +21,10 @@ export const DEFAULT_DEMO_CONFIG: DemoConfig = {symbol:'RB',period:15,template:'
 export const GOLD_DEMO_CONFIG: DemoConfig = {...DEFAULT_DEMO_CONFIG,dataset:'gold-akshare',symbol:'AU',period:1440,capital:1000000,fee:10};
 export const GOLD_MINUTE_CONFIG: DemoConfig = {...GOLD_DEMO_CONFIG,dataset:'gold-akshare-minutes',period:goldMinutes.series.some(s=>s.period===15)?15:goldMinutes.series[0].period};
 export type DemoBar = {index:number;day:number;session:number;minute:number;open:number;high:number;low:number;close:number;date?:string;datetime?:string;volume?:number;settle?:number};
-export type DemoTrade = {id:number;side:number;lots:number;entry:number;exit:number;entryBar:number;exitBar:number;gross:number;fee:number;net:number;reason:string};
+export type DemoTrade = {id:number;side:number;lots:number;entry:number;exit:number;entryBar:number;exitBar:number;gross:number;fee:number;net:number;reason:string;entryReason:string;stopPrice:number};
 export type DemoPoint = {index:number;day:number;equity:number;drawdown:number;price:number};
 export type DemoDataInfo = {kind:'historical'|'synthetic';title:string;contract:string;range:string;count:number;days:number;coverage:string;quality:string;provider:string;fetchedAt:string;start:string;end:string};
-export type DemoResult = {config:DemoConfig;source:DemoDataInfo;bars:DemoBar[];trades:DemoTrade[];curve:DemoPoint[];balance:number;returnPct:number;maxDrawdown:number;winRate:number;fees:number;rejected:number;exposure:number;label:string};
+export type DemoResult = {config:DemoConfig;source:DemoDataInfo;bars:DemoBar[];trades:DemoTrade[];curve:DemoPoint[];balance:number;returnPct:number;maxDrawdown:number;winRate:number;fees:number;rejected:number;exposure:number;label:string;multiFrame?:MultiFrameAnalysis};
 export const periodLabel=(period:number)=>period===1440?'日线':period===60?'1 小时':`${period} 分钟`;
 export const barLabel=(bar:DemoBar)=>bar.datetime?.slice(0,16)??bar.date??`D${bar.day} ${String(Math.floor(bar.minute/60)).padStart(2,'0')}:${String(bar.minute%60).padStart(2,'0')}`;
 export const demoPeriods=(dataset?:DemoDataset):number[]=>dataset==='gold-akshare-minutes'?goldMinutes.series.map(s=>s.period):dataset==='gold-akshare'?[1440]:[5,15,60];
@@ -59,7 +62,7 @@ export function configError(c:DemoConfig): string {
   if(!Number.isFinite(c.stop)||c.stop<.5||c.stop>6)return '止损参数须为 0.5 至 6';
   if(!Number.isFinite(c.fee)||c.fee<0||c.fee>100||!Number.isInteger(c.slippage)||c.slippage<0||c.slippage>10)return '请检查手续费和滑点';
   if(!Number.isFinite(c.gridStep)||c.gridStep<.2||c.gridStep>5)return '网格间距须为 0.2% 至 5%';
-  return '';
+  return multiFrameError(c);
 }
 export function syntheticBars(symbol:DemoSymbol,period=15):DemoBar[]{
   const market=DEMO_MARKETS[symbol];let seed=19790517+symbol.charCodeAt(0),price:number=market.base;
@@ -90,6 +93,7 @@ export function indicators(bars:DemoBar[],config:DemoConfig){
   });
 }
 export function strategyRules(c:DemoConfig):string[]{
+  if(c.mtf?.enabled)return [`示例三周期：60 分钟均线作方向参考；${c.mtf.directionMode==='manual'?'人工选择做多或做空':'按 60 分钟均线自动选择方向'}。`,`20 分钟已收盘 K 线触及 MA${c.mtf.pullbackLength} 附近（容差 ${c.mtf.pullbackPct}%），1 分钟 MA${c.mtf.entryFast}/${c.mtf.entrySlow} 交叉${c.mtf.useVwap?'并通过样本分时均价过滤':''}后，下一根开盘成交。`,`同一份 1 分钟数据聚合 20/60 分钟；缺失、未收盘、跨休市的不完整窗口不参与信号。`,`按当前手数、资金限制和${c.atr?'1 分钟 ATR':'固定比例'}保护止损执行。示例规则可修改，尚非你的真实策略。`];
   const direction=c.direction==='both'?'双向':c.direction==='long'?'只做多':'只做空';
   return c.template==='trend'?[
     `${periodLabel(c.period)}已收盘 K 线，MA${c.fast} 上穿 MA${c.slow} 做多，下穿做空；${direction}。`,
@@ -107,21 +111,22 @@ export function strategyRules(c:DemoConfig):string[]{
 }
 export function runDemoBacktest(config:DemoConfig):DemoResult{
   const error=configError(config);if(error)throw Error(error);
-  const c={...config},market=DEMO_MARKETS[c.symbol],bars=demoBars(c),values=indicators(bars,c);
+  const c={...config,mtf:config.mtf?{...config.mtf}:undefined},market=DEMO_MARKETS[c.symbol],bars=demoBars(c),values=indicators(bars,c),multiFrame=c.mtf?.enabled?analyzeMultiFrame(bars,c.mtf,c.direction):undefined;
   const trades:DemoTrade[]=[],curve:DemoPoint[]=[];let cash=c.capital,peak=c.capital,maxDrawdown=0,fees=0,rejected=0,maxExposure=0;
-  let position:{side:number;entry:number;bar:number;stop:number;fee:number}|null=null;
-  const warmup=c.template==='trend'?c.slow:14,anchor=bars[warmup]?.close??bars[0].close;
+  let position:{side:number;entry:number;bar:number;stop:number;fee:number;entryReason:string}|null=null;
+  const warmup=multiFrame?c.mtf!.entrySlow:c.template==='trend'?c.slow:14,anchor=bars[warmup]?.close??bars[0].close;
   const equity=(price:number)=>cash+(position?(price-position.entry)*position.side*market.multiplier*c.lots:0);
   const close=(price:number,index:number,reason:string)=>{
     if(!position)return;
     const exit=tickPrice(price-position.side*c.slippage*market.tick,market.tick),gross=(exit-position.entry)*position.side*market.multiplier*c.lots,fee=c.fee*c.lots;
-    cash+=gross-fee;fees+=fee;trades.push({id:trades.length+1,side:position.side,lots:c.lots,entry:position.entry,exit,entryBar:position.bar,exitBar:index,gross:round(gross),fee:round(position.fee+fee),net:round(gross-position.fee-fee),reason});position=null;
+    cash+=gross-fee;fees+=fee;trades.push({id:trades.length+1,side:position.side,lots:c.lots,entry:position.entry,exit,entryBar:position.bar,exitBar:index,gross:round(gross),fee:round(position.fee+fee),net:round(gross-position.fee-fee),reason,entryReason:position.entryReason,stopPrice:position.stop});position=null;
   };
   for(let i=0;i<bars.length;i++){
     const bar=bars[i];let target:number|null=null;
     if(i>warmup+1){
       const prev=values[i-1],before=values[i-2];
-      if(c.template==='trend'){
+      if(multiFrame){target=multiFrame.points[i-1].signal||null;}
+      else if(c.template==='trend'){
         if(before.fast!<=before.slow!&&prev.fast!>prev.slow!)target=1;
         if(before.fast!>=before.slow!&&prev.fast!<prev.slow!)target=-1;
       }else{
@@ -135,7 +140,7 @@ export function runDemoBacktest(config:DemoConfig):DemoResult{
         if(!position&&allowed&&!filtered){
           const entry=tickPrice(bar.open+target*c.slippage*market.tick,market.tick),fee=c.fee*c.lots,margin=entry*market.multiplier*market.margin*c.lots;
           if(cash<=0||margin+fee>cash||margin>cash*c.marginLimit/100)rejected++;
-          else{cash-=fee;fees+=fee;const distance=c.atr?prev.atr*c.stop:entry*c.stop/100;position={side:target,entry,bar:i,fee,stop:tickPrice(entry-target*distance,market.tick)};}
+          else{cash-=fee;fees+=fee;const distance=c.atr?prev.atr*c.stop:entry*c.stop/100;const entryReason:string=multiFrame?multiFrame.points[i-1].reason:c.template==='trend'?`上一根已收盘 K 线：MA${c.fast} ${target===1?'上穿':'下穿'} MA${c.slow}${c.rsi?`，RSI ${prev.rsi.toFixed(2)} 通过过滤`:''}，下一根开盘成交。`:`上一根收盘 ${bars[i-1].close} ${target===1?'低于下沿':'高于上沿'}，网格锚点 ${anchor.toFixed(2)}、间距 ${c.gridStep}%，下一根开盘成交。`;position={side:target,entry,bar:i,fee,entryReason,stop:tickPrice(entry-target*distance,market.tick)};}
         }
       }
     }
@@ -147,7 +152,7 @@ export function runDemoBacktest(config:DemoConfig):DemoResult{
     if(i===bars.length-1&&position)close(bar.close,i,'样本结束平仓');
     const current=round(equity(bar.close));peak=Math.max(peak,current);const drawdown=peak>0?(peak-current)/peak*100:0;maxDrawdown=Math.max(maxDrawdown,drawdown);curve.push({index:i,day:bar.day,equity:current,drawdown,price:bar.close});
   }
-  return {config:c,source:demoDataInfo(c),bars,trades,curve,balance:round(cash),returnPct:(cash/c.capital-1)*100,maxDrawdown,winRate:trades.length?trades.filter(t=>t.net>0).length/trades.length*100:0,fees:round(fees),rejected,exposure:maxExposure,label:c.template==='trend'?`MA ${c.fast} / ${c.slow}`:`单层网格 ${c.gridStep}%`};
+  return {config:c,source:demoDataInfo(c),bars,trades,curve,balance:round(cash),returnPct:(cash/c.capital-1)*100,maxDrawdown,winRate:trades.length?trades.filter(t=>t.net>0).length/trades.length*100:0,fees:round(fees),rejected,exposure:maxExposure,multiFrame,label:multiFrame?`60/20/1 · 入场 ${c.mtf!.entryFast}/${c.mtf!.entrySlow} · 回调 ${c.mtf!.pullbackPct}% · ${c.mtf!.directionMode==='manual'?'人工方向':'趋势方向'}`:c.template==='trend'?`MA ${c.fast} / ${c.slow}`:`单层网格 ${c.gridStep}%`};
 }
 export function demoCandidates(c:DemoConfig):DemoConfig[]{
   if(c.template==='grid')return [.5,1,1.5].flatMap(gridStep=>[1.5,2,3].map(stop=>({...c,gridStep,stop})));

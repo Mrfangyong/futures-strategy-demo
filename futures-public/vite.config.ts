@@ -6,8 +6,8 @@ import {relative,resolve} from 'node:path';
 const root=fileURLToPath(new URL('..',import.meta.url));
 const allowed=new Set([
   'futures-public/main.tsx','futures-public/base.css','futures-public/index.html',
-  'app/futures-demo.tsx','app/futures-candles.tsx','app/futures-demo.css',
-  'lib/futures-demo.ts','lib/futures-chart.ts',
+  'app/futures-demo.tsx','app/futures-candles.tsx','app/futures-research.tsx','app/futures-live.tsx','app/futures-multiframe.tsx','app/futures-demo.css',
+  'lib/futures-demo.ts','lib/futures-chart.ts','lib/futures-research.ts','lib/futures-multiframe.ts','lib/futures-execution.ts',
   'samples/futures/gold-akshare-daily.json','samples/futures/gold-akshare-minutes.json',
 ]);
 export default defineConfig({
